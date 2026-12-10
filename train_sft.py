@@ -5,7 +5,7 @@ from trl import SFTTrainer, SFTConfig
 from datasets import load_from_disk
 from transformers.trainer_utils import get_last_checkpoint
 
-MODEL = "Qwen/Qwen3-8B"
+MODEL = os.environ.get("MODEL_PATH", "Qwen/Qwen3-8B")
 OUT = "qwen3-8b-refactor-lora"
 MAX_LEN = 16384
 
