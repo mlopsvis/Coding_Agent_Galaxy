@@ -1,6 +1,6 @@
 # Problem 3: Fine-tuning an LLM for Agentic Refactoring
 
-**Summary.** We fine-tuned **Qwen3-8B** with **LoRA supervised fine-tuning (SFT)** on 3,689 agent trajectories (SWE-smith tool-use runs plus CommitPackFT refactoring commits converted into agent runs). As a second stage we add **GRPO** (reinforcement learning) on single-edit refactoring tasks.
+**Summary.** We fine-tuned **Qwen3-8B** with **LoRA supervised fine-tuning (SFT)** on 3,689 agent trajectories (SWE-smith tool-use runs plus CommitPackFT refactoring commits converted into agent runs). A second stage, **GRPO** (reinforcement learning) on single-edit refactoring tasks, is designed and implemented as a **future extension** (A.8). It was not trained within the time budget.
 
 | Split | Used for |
 |---|---|
@@ -35,7 +35,7 @@ So the setup had to fit on one GPU at 16k context, finish one run in a few hours
 We chose **LoRA** over full fine-tuning:
 - **Memory:** full fine-tuning of 8B parameters with AdamW needs about 16 bytes per parameter (weights, gradients and two optimiser states), roughly 130 GB, before activations. That doesn't fit on one A100-80GB without heavy sharding or offloading.
 - **Risk of forgetting:** our dataset is small (about 3.7k examples) and narrow. LoRA keeps the base weights frozen, which limits damage to the model's general code knowledge.
-- **Deployment:** one vLLM server holds the base model and serves several adapters by name (`refactor`, `refactor_grpo`). That makes base-vs-adapter comparisons and the web UI simple.
+- **Deployment:** one vLLM server holds the base model and serves several adapters by name (e.g. `refactor`). That makes base-vs-adapter comparisons and the web UI simple.
 - **Speed and backup:** the adapter is about 350 MB, so it is quick to save as a checkpoint during Spot interruptions and easy to back up as a GitHub Release.
 
 **LoRA hyperparameters**
@@ -112,7 +112,6 @@ Dev loss only shows that the model imitates the trajectories. It does not show w
 | Best ICL config from Problem 2 (base) | […] | […] | […] | […] | […] | […] |
 | SFT adapter, plain prompt | […] | […] | […] | […] | […] | […] |
 | SFT adapter + rules/demo (ICL) | […] | […] | […] | […] | […] | […] |
-| SFT adapter + GRPO, plain prompt | […] | […] | […] | […] | […] | […] |
 
 **What the validation analysis told us, and how it changed the setup**
 - **SFT changed *process* metrics, as intended:** edit success rate, submit rate and the number of steps.
@@ -121,10 +120,12 @@ Dev loss only shows that the model imitates the trajectories. It does not show w
   - it occasionally submits without editing;
   - most edits that apply are still not the developer's edit.
 - **Adding ICL rules and demos to the adapter hurts.** The prompt then differs from the training distribution, so the plain training-format prompt is used with fine-tuned models.
-- **Conclusion:** more SFT epochs on the same template data would not fix edit *choice*. This led to the second stage.
+- **Conclusion:** more SFT epochs on the same template data would not fix edit *choice*. This motivates the GRPO extension (A.8).
 
-### A.8 Second stage: GRPO on top of the SFT adapter
-To target *which* edit to make, we add a short reinforcement learning stage, GRPO (Shao et al., 2024), starting from the SFT adapter:
+### A.8 Future extension: GRPO on top of the SFT adapter
+> **Note.** This stage is a **future extension**. The code (`train_grpo.py`, `run_grpo.sh`) and reward are implemented, but GRPO was not trained or evaluated within the time budget. The results in Problem 4 are for SFT and ICL only.
+
+To target *which* edit to make, we designed a short reinforcement learning stage, GRPO (Shao et al., 2024), starting from the SFT adapter:
 - **Task:** single step. The prompt is a training-format run up to the `view` result; the model must produce the next turn, a single `str_replace` call. We use about 800 CommitPackFT training commits that need exactly one edit, with all test commits excluded.
 - **Reward,** computed by applying the edit to `old_contents`:
 
@@ -148,7 +149,7 @@ To target *which* edit to make, we add a short reinforcement learning stage, GRP
   | Max completion length | 512 tokens | |
   | Steps | 150 | Fixed by the time budget. |
 
-- **Selection:** checkpoints every 25 steps; the final adapter is compared with the SFT adapter on the validation set (table above). The training signal to watch is the mean reward and its standard deviation within each group.
+- **Selection (planned):** checkpoints every 25 steps; the final adapter would be compared with the SFT adapter on the validation set. The training signal to watch is the mean reward and its standard deviation within each group.
 
 ### A.9 Known limitations of this setup
 - **The validation commits overlap the SFT training data.** All CommitPackFT commits that pass the filters, apart from the 50 test commits, were used for SFT. The validation scores of fine-tuned models are therefore *optimistic*. For base models with ICL (Problem 2) this doesn't matter. A cleaner setup would hold out a separate dev set before building the training data.

@@ -11,18 +11,20 @@
 
 ## A. Results
 
-| Metric (50 test tasks) | base | **base_icl** (ICL) | **adapter** (SFT) | adapter_icl | adapter + GRPO |
-|---|---|---|---|---|---|
-| Tool-call validity | 1.00 | 1.00 | 1.00 | 1.00 | […] |
-| Edit success rate | 0.18 | 0.14 | **0.42** | 0.19 | […] |
-| Submit rate | 0.66 | 0.80 | **0.98** | 0.90 | […] |
-| Changed & compiles | 0.58 | **0.68** | 0.60 | 0.54 | […] |
-| Exact match | 2/50 | 2/50 | 2/50 | 2/50 | […] |
-| Mean similarity | 0.821 | 0.841 | **0.843** | 0.815 | […] |
-| Similarity gain vs. no-op | −0.022 | −0.002 | **−0.000** | −0.028 | […] |
-| Tasks with positive gain | 9 | **15** | **15** | 11 | […] |
-| Mean steps | 12.5 | 9.6 | **4.0** | 6.9 | […] |
-| Mean wall-clock per task | 16.7 s | 19.7 s | **14.0 s** | 17.1 s | […] |
+| Metric (50 test tasks) | base | **base_icl** (ICL) | **adapter** (SFT) | adapter_icl |
+|---|---|---|---|---|
+| Tool-call validity | 1.00 | 1.00 | 1.00 | 1.00 |
+| Edit success rate | 0.18 | 0.14 | **0.42** | 0.19 |
+| Submit rate | 0.66 | 0.80 | **0.98** | 0.90 |
+| Changed & compiles | 0.58 | **0.68** | 0.60 | 0.54 |
+| Exact match | 2/50 | 2/50 | 2/50 | 2/50 |
+| Mean similarity | 0.821 | 0.841 | **0.843** | 0.815 |
+| Similarity gain vs. no-op | −0.022 | −0.002 | **−0.000** | −0.028 |
+| Tasks with positive gain | 9 | **15** | **15** | 11 |
+| Mean steps | 12.5 | 9.6 | **4.0** | 6.9 |
+| Mean wall-clock per task | 16.7 s | 19.7 s | **14.0 s** | 17.1 s |
+
+> **Note on GRPO.** The GRPO stage described in Problem 3 (A.8) is a **future extension**. The code (`train_grpo.py`, `run_grpo.sh`) and its reward are implemented, but the stage was not trained or evaluated within the project's time budget. All results here are for SFT and ICL only.
 
 **Uncertainty.** With 50 tasks, the intervals are wide. These are 95% bootstrap confidence intervals, 5,000 resamples:
 
@@ -59,7 +61,7 @@
   - This is overfitting to the *format* of the synthetic trajectories rather than memorisation of specific commits.
 - **To the validation set: limited, but with one known bias.**
   - Prompt and model selection compared only 5 prompt variants and 3 models on 40 validation tasks, so selection bias from the validation set is small compared with the test noise.
-  - The validation commits **were in the SFT training mix**, so the adapter's validation scores are optimistic. Validation: `adapter` similarity gain […], `base_icl` […].
+  - The validation commits **were in the SFT training mix**, so the adapter's validation scores are optimistic.
   - The test set is the only clean, unseen comparison, and on it the adapter's correctness advantage disappears.
 - **Test-set reuse.** As stated in Problem 2, `base` and `base_icl` were run once on the test split as a pipeline sanity check before the validation set existed. No decision was based on those numbers, and they are the same runs reported above.
 
@@ -185,4 +187,4 @@
 3. **The failure modes are complementary.** ICL over-persists and verifies; SFT under-persists and does not verify. That points to concrete fixes:
    - add failed-edit-then-recover and compile-check steps to the SFT trajectories;
    - reject no-op edits in the tool;
-   - use an outcome-based reward (the GRPO stage) to target edit content.
+   - use an outcome-based reward (the GRPO extension, Problem 3 A.8) to target edit content.
