@@ -19,13 +19,20 @@ Follow this workflow strictly:
 4. After editing, verify with bash: python -m py_compile <file>.
 5. When done, call submit. Preserve existing behavior."""
 
-MODES = {  # mode -> (served model name, use ICL)
-    "base": ("qwen3-8b-base", False),
-    "base_icl": ("qwen3-8b-base", True),
-    "adapter": ("refactor", False),
-    "adapter_icl": ("refactor", True),
-    "grpo": ("refactor_grpo", False),
+MODES = {  # mode -> (served model name, prompt strategy)
+    "base": ("qwen3-8b-base", "zero"),
+    "base_icl": ("qwen3-8b-base", "icl1"),
+    "adapter": ("refactor", "zero"),
+    "adapter_icl": ("refactor", "icl1"),
+    "grpo": ("refactor_grpo", "zero"),
 }
+# Prompt strategies (Problem 2):
+#   zero    : system prompt + task only
+#   rules   : + workflow rules
+#   icl1    : + rules + 1 hand-written demonstration
+#   fewshot : + rules + k demonstrations built from training commits (fewshot_train.jsonl)
+#   think   : + rules, with Qwen3 thinking (chain-of-thought) enabled
+STRATEGIES = ["zero", "rules", "icl1", "fewshot", "think"]
 
 # ---------- Tools: identical to the training data (prepare_data.py) ----------
 S = {"type": "string"}
@@ -58,32 +65,48 @@ def cat_n(path, text, start=1, end=None):
 
 
 # ---------- ICL: one hand-written demonstration (not from the eval set) ----------
-def _icl_example():
-    path = "/testbed/shapes.py"
-    old = "def area(w, h):\n    return w * h\n\n\ndef describe(w, h):\n    return 'area=' + str(w * h)\n"
-
+def _demo(path, subject, old, edits, tag):
+    """A complete demo episode in the training format: view -> str_replace per edit -> py_compile -> submit."""
     def call(i, name, args, text):
         return {"role": "assistant", "content": text, "tool_calls": [
-            {"id": f"ex{i}", "type": "function", "function": {"name": name, "arguments": json.dumps(args)}}]}
+            {"id": f"{tag}{i}", "type": "function", "function": {"name": name, "arguments": json.dumps(args)}}]}
 
     def out(i, content):
-        return {"role": "tool", "tool_call_id": f"ex{i}", "content": content}
+        return {"role": "tool", "tool_call_id": f"{tag}{i}", "content": content}
 
-    return [
-        {"role": "user", "content": task_prompt(path, "Reuse area() inside describe()")},
-        call(1, "str_replace_editor", {"command": "view", "path": path}, "Let me look at the file first."),
-        out(1, cat_n(path, old)),
-        call(2, "str_replace_editor", {"command": "str_replace", "path": path,
-                                       "old_str": "    return 'area=' + str(w * h)\n",
-                                       "new_str": "    return 'area=' + str(area(w, h))\n"}, ""),
-        out(2, f"The file {path} has been edited."),
-        call(3, "bash", {"command": f"python -m py_compile {path}"}, "Let me verify the file compiles."),
-        out(3, "Your command ran successfully and did not produce any output."),
-        call(4, "submit", {}, "The refactoring is complete."),
-        out(4, "Submitted."),
-    ]
+    msgs = [{"role": "user", "content": task_prompt(path, subject)},
+            call(0, "str_replace_editor", {"command": "view", "path": path}, "Let me look at the file first."),
+            out(0, cat_n(path, old))]
+    for i, (o, n) in enumerate(edits, 1):
+        msgs += [call(i, "str_replace_editor", {"command": "str_replace", "path": path, "old_str": o, "new_str": n}, ""),
+                 out(i, f"The file {path} has been edited.")]
+    k = len(edits) + 1
+    msgs += [call(k, "bash", {"command": f"python -m py_compile {path}"}, "Let me verify the file compiles."),
+             out(k, "Your command ran successfully and did not produce any output."),
+             call(k + 1, "submit", {}, "The refactoring is complete."),
+             out(k + 1, "Submitted.")]
+    return msgs
+
+
+def _icl_example():
+    old = "def area(w, h):\n    return w * h\n\n\ndef describe(w, h):\n    return 'area=' + str(w * h)\n"
+    return _demo("/testbed/shapes.py", "Reuse area() inside describe()", old,
+                 [("    return 'area=' + str(w * h)\n", "    return 'area=' + str(area(w, h))\n")], "ex")
 
 ICL_EXAMPLE = _icl_example()
+
+
+def load_fewshot(path, k):
+    """Demonstrations built from training commits, in exactly the training-trajectory format."""
+    demos = []
+    with open(path, encoding="utf-8") as f:
+        rows = [json.loads(l) for l in f][:k]
+    for j, ex in enumerate(rows):
+        a, b = ex["old_contents"].splitlines(keepends=True), ex["new_contents"].splitlines(keepends=True)
+        edits = [("".join(a[g[0][1]:g[-1][2]]), "".join(b[g[0][3]:g[-1][4]]))
+                 for g in difflib.SequenceMatcher(None, a, b).get_grouped_opcodes(n=2)]
+        demos += _demo("/testbed/" + ex["new_file"], ex["subject"], ex["old_contents"], edits, f"fs{j}_")
+    return demos
 
 
 # ---------- Sandbox: per-task temp dir mounted as /testbed ----------
@@ -218,13 +241,16 @@ def compiles(text):
         return False
 
 
-def run_task(client, model, icl, sandbox_mode, max_steps, ex):
+def run_task(client, model, strategy, sandbox_mode, max_steps, ex, fewshot=()):
     rel, old, new = ex["new_file"], ex["old_contents"], ex["new_contents"]
     sb = Sandbox({rel: old}, sandbox_mode)
-    messages = [{"role": "system", "content": SYSTEM + (ICL_RULES if icl else "")}]
-    if icl:
+    messages = [{"role": "system", "content": SYSTEM + ("" if strategy == "zero" else ICL_RULES)}]
+    if strategy == "icl1":
         messages += ICL_EXAMPLE
+    elif strategy == "fewshot":
+        messages += list(fewshot)
     messages.append({"role": "user", "content": task_prompt("/testbed/" + rel, ex["subject"])})
+    max_tokens = 8192 if strategy == "think" else 2048
 
     m = dict(commit=ex["commit"], steps=0, calls=0, valid_calls=0, edits=0, edits_ok=0,
              submitted=False, no_tool_turns=0, error=None)
@@ -232,8 +258,8 @@ def run_task(client, model, icl, sandbox_mode, max_steps, ex):
     try:
         for _ in range(max_steps):
             r = client.chat.completions.create(
-                model=model, messages=messages, tools=TOOLS, temperature=0, max_tokens=2048,
-                extra_body={"chat_template_kwargs": {"enable_thinking": False}})
+                model=model, messages=messages, tools=TOOLS, temperature=0, max_tokens=max_tokens,
+                extra_body={"chat_template_kwargs": {"enable_thinking": strategy == "think"}})
             msg = r.choices[0].message
             calls = msg.tool_calls or []
             m["steps"] += 1
@@ -290,7 +316,11 @@ def summarize(rows):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--modes", nargs="+", default=list(MODES), choices=list(MODES))
+    ap.add_argument("--modes", nargs="*", default=[], choices=list(MODES))
+    ap.add_argument("--model", help="served model name for ad-hoc runs, combined with --prompts")
+    ap.add_argument("--prompts", nargs="+", default=[], choices=STRATEGIES)
+    ap.add_argument("--fewshot-file", default="fewshot_train.jsonl")
+    ap.add_argument("--shots", type=int, default=2)
     ap.add_argument("--eval-file", default="refactor_eval.jsonl")
     ap.add_argument("--limit", type=int, default=None)
     ap.add_argument("--workers", type=int, default=8)
@@ -309,12 +339,20 @@ def main():
     os.makedirs(args.out, exist_ok=True)
     client = OpenAI(base_url=args.base_url, api_key="not-needed", timeout=300)
 
+    runs = {m: MODES[m] for m in args.modes}
+    if args.model:
+        runs.update({f"{args.model}__{p}": (args.model, p) for p in args.prompts})
+    if not runs:
+        ap.error("give --modes and/or --model with --prompts")
+    fewshot = (load_fewshot(args.fewshot_file, args.shots)
+               if any(s == "fewshot" for _, s in runs.values()) else [])
+
     summaries = {}
-    for mode in args.modes:
-        model, icl = MODES[mode]
-        print(f"\n=== {mode}: model={model} icl={icl} tasks={len(tasks)} ===", flush=True)
+    for mode, (model, strategy) in runs.items():
+        print(f"\n=== {mode}: model={model} prompt={strategy} tasks={len(tasks)} ===", flush=True)
         with ThreadPoolExecutor(args.workers) as pool:
-            rows = list(pool.map(lambda ex: run_task(client, model, icl, args.sandbox, args.max_steps, ex), tasks))
+            rows = list(pool.map(lambda ex: run_task(client, model, strategy, args.sandbox, args.max_steps,
+                                                     ex, fewshot), tasks))
         with open(f"{args.out}/{mode}.jsonl", "w", encoding="utf-8") as f:
             for r in rows:
                 f.write(json.dumps(r) + "\n")
