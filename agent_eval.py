@@ -24,6 +24,7 @@ MODES = {  # mode -> (served model name, use ICL)
     "base_icl": ("qwen3-8b-base", True),
     "adapter": ("refactor", False),
     "adapter_icl": ("refactor", True),
+    "grpo": ("refactor_grpo", False),
 }
 
 # ---------- Tools: identical to the training data (prepare_data.py) ----------

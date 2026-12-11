@@ -2,6 +2,7 @@
 hf_cache/
 sft_data/
 qwen3-8b-refactor-lora/
+qwen3-8b-refactor-grpo/
 *.log
 __pycache__/
 unsloth_compiled_cache/
