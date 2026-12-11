@@ -1,0 +1,50 @@
+{
+  "base": {
+    "tasks": 50,
+    "tool_call_validity": 1.0,
+    "edit_success_rate": 0.1768,
+    "submit_rate": 0.66,
+    "changed_and_compiles": 0.58,
+    "exact_match": 0.04,
+    "mean_similarity": 0.8213,
+    "mean_sim_gain_vs_noop": -0.0218,
+    "mean_steps": 12.48,
+    "episodes_with_error": 0
+  },
+  "base_icl": {
+    "tasks": 50,
+    "tool_call_validity": 1.0,
+    "edit_success_rate": 0.1398,
+    "submit_rate": 0.8,
+    "changed_and_compiles": 0.68,
+    "exact_match": 0.04,
+    "mean_similarity": 0.8412,
+    "mean_sim_gain_vs_noop": -0.0019,
+    "mean_steps": 9.6,
+    "episodes_with_error": 0
+  },
+  "adapter": {
+    "tasks": 50,
+    "tool_call_validity": 1.0,
+    "edit_success_rate": 0.42,
+    "submit_rate": 0.98,
+    "changed_and_compiles": 0.6,
+    "exact_match": 0.04,
+    "mean_similarity": 0.8428,
+    "mean_sim_gain_vs_noop": -0.0003,
+    "mean_steps": 3.98,
+    "episodes_with_error": 0
+  },
+  "adapter_icl": {
+    "tasks": 50,
+    "tool_call_validity": 1.0,
+    "edit_success_rate": 0.1889,
+    "submit_rate": 0.9,
+    "changed_and_compiles": 0.54,
+    "exact_match": 0.04,
+    "mean_similarity": 0.8151,
+    "mean_sim_gain_vs_noop": -0.028,
+    "mean_steps": 6.94,
+    "episodes_with_error": 0
+  }
+}
