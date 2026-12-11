@@ -3,5 +3,4 @@ hf_cache/
 sft_data/
 qwen3-8b-refactor-lora/
 *.log
-refactor_eval.jsonl
 __pycache__/
