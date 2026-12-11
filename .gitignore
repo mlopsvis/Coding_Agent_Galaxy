@@ -4,3 +4,4 @@ sft_data/
 qwen3-8b-refactor-lora/
 *.log
 __pycache__/
+unsloth_compiled_cache/

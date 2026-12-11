@@ -98,8 +98,7 @@ class Sandbox:
         for rel, content in files.items():
             p = self.host("/testbed/" + rel)
             os.makedirs(os.path.dirname(p), exist_ok=True)
-            with open(p, "w") as f:
-                f.write(content)
+            self.write(p, content)
 
     def host(self, path):
         if not isinstance(path, str) or not path.startswith("/testbed"):
@@ -110,11 +109,11 @@ class Sandbox:
         return real
 
     def read(self, p):
-        with open(p) as f:
+        with open(p, encoding="utf-8", newline="") as f:
             return f.read()
 
     def write(self, p, text):
-        with open(p, "w") as f:
+        with open(p, "w", encoding="utf-8", newline="") as f:
             f.write(text)
 
     def editor(self, a):
@@ -160,15 +159,17 @@ class Sandbox:
     def bash(self, a):
         cmd = a["command"]
         if self.mode == "docker":
+            user = f"{os.getuid()}:{os.getgid()}" if hasattr(os, "getuid") else "1000:1000"  # Windows has no uid
             argv = ["docker", "run", "--rm", "--network", "none", "--memory", "1g", "--cpus", "1",
-                    "--pids-limit", "256", "--user", f"{os.getuid()}:{os.getgid()}",
+                    "--pids-limit", "256", "--user", user,
                     "-v", f"{self.root}:/testbed", "-w", "/testbed", DOCKER_IMAGE, "bash", "-c", cmd]
             cwd, env = None, None
         else:  # local: NOT isolated -- only use on a disposable VM
             argv = ["bash", "-c", cmd.replace("/testbed", self.root)]
             cwd, env = self.root, {"PATH": os.environ.get("PATH", ""), "HOME": self.root}
         try:
-            r = subprocess.run(argv, cwd=cwd, env=env, capture_output=True, text=True, timeout=60)
+            r = subprocess.run(argv, cwd=cwd, env=env, capture_output=True, text=True,
+                               encoding="utf-8", errors="replace", timeout=60)
         except subprocess.TimeoutExpired:
             return "Command timed out after 60 seconds."
         out = (r.stdout + r.stderr).replace(self.root, "/testbed")
@@ -298,7 +299,7 @@ def main():
     ap.add_argument("--out", default="results")
     args = ap.parse_args()
 
-    with open(args.eval_file) as f:
+    with open(args.eval_file, encoding="utf-8") as f:
         tasks = [json.loads(line) for line in f][: args.limit]
     if args.sandbox == "docker":
         subprocess.run(["docker", "pull", "-q", DOCKER_IMAGE], check=True)
@@ -313,13 +314,13 @@ def main():
         print(f"\n=== {mode}: model={model} icl={icl} tasks={len(tasks)} ===", flush=True)
         with ThreadPoolExecutor(args.workers) as pool:
             rows = list(pool.map(lambda ex: run_task(client, model, icl, args.sandbox, args.max_steps, ex), tasks))
-        with open(f"{args.out}/{mode}.jsonl", "w") as f:
+        with open(f"{args.out}/{mode}.jsonl", "w", encoding="utf-8") as f:
             for r in rows:
                 f.write(json.dumps(r) + "\n")
         summaries[mode] = summarize(rows)
         print(json.dumps(summaries[mode], indent=2), flush=True)
 
-    with open(f"{args.out}/summary.json", "w") as f:
+    with open(f"{args.out}/summary.json", "w", encoding="utf-8") as f:
         json.dump(summaries, f, indent=2)
     keys = list(next(iter(summaries.values())))
     print("\n" + "metric".ljust(24) + "".join(m.ljust(14) for m in summaries))
