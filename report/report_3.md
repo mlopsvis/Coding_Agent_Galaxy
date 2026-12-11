@@ -65,7 +65,8 @@ We chose **LoRA** over full fine-tuning:
 | Setting | Value | Reasoning |
 |---|---|---|
 | Max sequence length | 16,384 | Covers most resolved SWE-smith runs while keeping memory in budget. Longer runs are dropped, not truncated: a truncated agent run teaches nothing about finishing. |
-| Batch | 1 × gradient accumulation 16 = effective 16 | Only one 16k-token sequence fits per forward pass. An effective batch of 16 gives stable gradients and 239 optimiser steps per epoch. |
+| Packing | on (Unsloth default): 3,689 examples → 2,149 packed rows of ≤ 16,384 tokens | Short CommitPackFT runs (a few hundred tokens) are packed together with long SWE-smith runs, so little GPU time is wasted on padding. |
+| Batch | requested 1 × gradient accumulation 16. Because of packing, Unsloth lowered accumulation to **9 packed rows ≈ 15.4 examples per optimiser step** | Only one 16k-token row fits per forward pass. About 16 examples per update gives stable gradients and **239 optimiser steps** per epoch (231 without packing). |
 | Learning rate | 1e-4 | Usual LoRA range is 1e-4 to 2e-4. We took the lower end because every sequence contributes many loss tokens and we ran only one epoch, so stability mattered more than speed. |
 | Schedule | cosine, 3% warm-up | Standard. The warm-up avoids large early updates while the randomly initialised LoRA `B` matrices are still near zero. |
 | Precision | bf16 | Native on A100. |
@@ -76,21 +77,34 @@ We chose **LoRA** over full fine-tuning:
 ### A.6 Number of epochs and steps
 We trained for **1 epoch (239 optimiser steps)**:
 - **Data:** the CommitPackFT runs are *generated from a template* (view, edits, compile, submit, with fixed wording). They are easy to memorise, and a second epoch would mostly teach the template text, not better edits.
-- **Time:** one epoch took about 1.5–2 hours of GPU time, at about 18–32 s per step (steps 100→239 took 70.5 min). A second epoch would have doubled the exposure to Spot interruptions for little expected gain.
-- **Monitoring:** dev loss on 76 held-out runs (2% of the same mix), every 50 steps, plus training loss every 5 steps.
-- **Observed:** the average training loss over the resumed segment (steps 100→239) was **0.129**. That is low, as expected for template-like targets.
+- **Time:** about 28–31 s per step. The run was **interrupted twice**, by SSH/tmux disconnects at steps 66 and 105, and resumed from checkpoints 50 and 100. Wall-clock training time was about 2.25 GPU-hours (35 + 29.5 + 70.5 min), including about 21 recomputed steps. A second epoch would have doubled the exposure to Spot interruptions for little expected gain.
+- **Monitoring:** dev loss on 76 held-out runs (2% of the same mix) every 50 steps, plus training loss every 5 steps.
 
-**Loss curve**
+**Loss curve** (from `train.log`; loss is the mean token cross-entropy on assistant tokens)
 
 | Step | Train loss | Dev loss |
 |---|---|---|
-| 50 | […] | […] |
-| 100 | […] | […] |
-| 150 | […] | […] |
-| 200 | […] | […] |
-| 239 | […] | – |
+| 5 | 0.744 | |
+| 10 | 0.419 | |
+| 25 | 0.316 | |
+| 50 | 0.268 | [*] |
+| 100 | 0.210 | [*] |
+| 150 | 0.224 | 0.1808 |
+| 200 | 0.216 | 0.1773 |
+| 235 | 0.228 | |
+| 239 (end) | – | **0.1767** |
 
-Dev loss `[kept falling / flattened]` through the end of the epoch, so there was no sign of overfitting that would argue for an earlier checkpoint. We checkpointed every 25 steps (keeping the last two) and resumed after an SSH or tmux disconnect at step 100 without losing work.
+[*] The dev evaluations at steps 50 and 100 ran, but their log lines were lost when the run was killed before the log was flushed. They are kept in `trainer_state.json` (Appendix command).
+
+**Reading the curve**
+- Training loss drops sharply in the first ~25 steps, from 0.74 to 0.32. That is the model picking up the tool-call format and the template structure.
+- It then declines slowly to about 0.21–0.23 and flattens over the second half, as the cosine schedule decays.
+- Dev loss kept falling slightly through the end of the epoch (0.1808 → 0.1773 → 0.1767), with no sign of overfitting. So the final checkpoint was used, and more epochs would bring diminishing returns.
+- Dev loss is below training loss because the dev evaluations come later in the schedule than most training losses, and the mean is taken over different packed rows.
+
+**A note on the reported `train_loss = 0.129`.** The trainer's end-of-run summary is misleading here. After resuming, it only sums the losses since the last restart (steps 101–239) but divides by all 239 steps, roughly 0.22 × 139 / 239 ≈ 0.13. The true training loss at the end of the epoch is about 0.22.
+
+Checkpoints every 25 steps (keeping the last two) made both interruptions cheap: at most 16 steps were lost each time.
 
 ### A.7 Picking the configuration on the validation split
 Dev loss only shows that the model imitates the trajectories. It does not show whether the agent works. So the candidates were also compared on the **agent validation set** (`refactor_dev.jsonl`, 40 tasks, same harness as test, disjoint from test):
@@ -175,7 +189,7 @@ To target *which* edit to make, we add a short reinforcement learning stage, GRP
 
 ## Appendix: Commands to fill the `[…]` cells
 
-**Loss curve (VM):**
+**Dev loss at steps 50 and 100 (VM):**
 ```bash
 cd ~/refactor-agent/Coding_Agent_Galaxy
 python3 - <<'EOF'
