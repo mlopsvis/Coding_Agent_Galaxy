@@ -10,14 +10,12 @@
 
 Code: `prepare_data.py`, `train_sft.py`, `run_train.sh`, `train_grpo.py`, `run_grpo.sh`, `agent_eval.py`.
 
-> Cells marked `[…]` are filled from `trainer_state.json` and `results_dev*/summary.json`. Commands are in the Appendix.
-
 ---
 
 ## A. Method for Fine-tuning
 
 ### A.1 Constraints that shaped every decision
-- **Compute:** one NVIDIA A100-SXM4-80GB on a GCP **Spot** VM (it can be preempted at any time). 96 GB disk, about 49 GB free.
+- **Compute:** one NVIDIA A100-SXM4-80GB on a GCP **Spot** VM (it can be preempted at any time).
 - **Time:** about two days end to end, covering data, training, evaluation, the web UI and the report.
 - **Workload:** sequences are long. Agent trajectories contain full file listings and command outputs, and many exceed 8k tokens.
 
@@ -87,14 +85,14 @@ We trained for **1 epoch (239 optimiser steps)**:
 | 5 | 0.744 | |
 | 10 | 0.419 | |
 | 25 | 0.316 | |
-| 50 | 0.268 | [*] |
-| 100 | 0.210 | [*] |
+| 50 | 0.268 | – |
+| 100 | 0.210 | – |
 | 150 | 0.224 | 0.1808 |
 | 200 | 0.216 | 0.1773 |
 | 235 | 0.228 | |
 | 239 (end) | – | **0.1767** |
 
-[*] The dev evaluations at steps 50 and 100 ran, but their log lines were lost when the run was killed before the log was flushed. They are kept in `trainer_state.json` (Appendix command).
+The dev evaluations at steps 50 and 100 ran, but their log lines were lost when the run was interrupted before the log was flushed.
 
 **Reading the curve**
 - Training loss drops sharply in the first ~25 steps, from 0.74 to 0.32. That is the model picking up the tool-call format and the template structure.
@@ -186,29 +184,3 @@ To target *which* edit to make, we add a short reinforcement learning stage, GRP
    - Inference-time scaling: **best-of-n sampling with a verifier**, i.e. run tests and pick the passing patch.
 
 ---
-
-## Appendix: Commands to fill the `[…]` cells
-
-**Dev loss at steps 50 and 100 (VM):**
-```bash
-cd ~/refactor-agent/Coding_Agent_Galaxy
-python3 - <<'EOF'
-import json, glob
-ck = sorted(glob.glob("qwen3-8b-refactor-lora/checkpoint-*"), key=lambda p: int(p.split("-")[-1]))[-1]
-for h in json.load(open(f"{ck}/trainer_state.json"))["log_history"]:
-    if "loss" in h or "eval_loss" in h:
-        print(h["step"], h.get("loss", ""), h.get("eval_loss", ""))
-EOF
-```
-
-**Validation runs (laptop, Command Prompt, tunnel open; vLLM serving `refactor` and `refactor_grpo`):**
-```cmd
-python agent_eval.py --eval-file refactor_dev.jsonl --modes adapter adapter_icl grpo --out results_dev_ft
-```
-
-### References
-- Dettmers, T. et al. (2023). *QLoRA: Efficient Finetuning of Quantized LLMs.* NeurIPS.
-- Hu, E. et al. (2022). *LoRA: Low-Rank Adaptation of Large Language Models.* ICLR.
-- Shao, Z. et al. (2024). *DeepSeekMath.* (GRPO.)
-- Wei, Y. et al. (2025). *SWE-RL: Advancing LLM Reasoning via Reinforcement Learning on Open Software Evolution.*
-- Yang, J. et al. (2025). *SWE-smith: Scaling Data for Software Engineering Agents.*
