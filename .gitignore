@@ -6,3 +6,4 @@ qwen3-8b-refactor-grpo/
 *.log
 __pycache__/
 unsloth_compiled_cache/
+report/*.md
